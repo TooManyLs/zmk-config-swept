@@ -1,12 +1,9 @@
 # ==========================================
 # CONFIGURATION
 # ==========================================
-# build.sh runs from the repo root; resolve it (normalize POSIX form if needed)
 $repoDir    = "$(pwd)"
-if ($repoDir.StartsWith('/')) { $repoDir = ($repoDir -replace '/([A-Za-z])/', '$1:').Replace('/', '\') }
 $configRoot = [System.IO.Path]::GetFullPath($repoDir)
 
-# Resolve ZMK_ROOT by walking up to find a parent whose sibling 'zmk' has an activated venv
 $ZMK_ROOT   = $null
 $cand       = $configRoot
 while ($true) {
@@ -14,18 +11,16 @@ while ($true) {
     if ($p -eq $cand) { break }
     $zm = [System.IO.Path]::Combine($p, 'zmk')
     if (Test-Path "$zm\.venv\Scripts\Activate.ps1") {
-        $ZMK_ROOT = if (Test-Path $zm) { (Get-Item $zm).FullName } else { $zm }
+        $ZMK_ROOT = (Get-Item $zm).FullName
         break
     }
     $cand = $p
 }
-if (-not $ZMK_ROOT) { $ZMK_ROOT = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($configRoot), 'zmk')) }
 $ZMK_DIR      = "$ZMK_ROOT\app"
 $CONFIG_DIR   = [System.IO.Path]::Combine($configRoot, 'config')
 $OUTPUT_DIR   = [System.IO.Path]::Combine($configRoot, 'build_artifacts')
 $YAML_FILE    = [System.IO.Path]::Combine($configRoot, 'build.yaml')
 
-# Build ALL_MODULES: config root + sibling module dirs (canonicalize via Get-Item)
 $parentDir  = [System.IO.Path]::GetDirectoryName($configRoot)
 $ALL_MODULES= "$([System.IO.Path]::GetFullPath($configRoot))"
 foreach ($m in ('zmk-driver-azoteq-iqs5xx', 'zmk-dongle-screen')) {
@@ -39,7 +34,6 @@ Write-Host "======================================================="
 
 if (-not (Test-Path $YAML_FILE)) {
     Write-Host "ERROR: build.yaml not found at $YAML_FILE" -ForegroundColor Red
-    Pause
     Exit
 }
 
@@ -59,7 +53,6 @@ if (Test-Path $VENV_ACTIVATE) {
 } else {
     Write-Host "ERROR: Virtual environment not found at $ZMK_ROOT\.venv" -ForegroundColor Red
     Write-Host "Please check your ZMK_ROOT variable path configuration."
-    Pause
     Exit
 }
 
@@ -136,5 +129,3 @@ if ($jobs.Count -eq 0) {
         }
     }
 }
-
-Pause
