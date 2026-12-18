@@ -21,11 +21,24 @@ $CONFIG_DIR   = [System.IO.Path]::Combine($configRoot, 'config')
 $OUTPUT_DIR   = [System.IO.Path]::Combine($configRoot, 'build_artifacts')
 $YAML_FILE    = [System.IO.Path]::Combine($configRoot, 'build.yaml')
 
+# Build ALL_MODULES: config root + sibling module dirs from config/west.yml projects
+# (project name = sibling folder name; skip 'zmk' since it is already ZMK_ROOT)
 $parentDir  = [System.IO.Path]::GetDirectoryName($configRoot)
 $ALL_MODULES= "$([System.IO.Path]::GetFullPath($configRoot))"
-foreach ($m in ('zmk-driver-azoteq-iqs5xx', 'zmk-dongle-screen')) {
-    $mpath = [System.IO.Path]::Combine($parentDir, $m)
-    if (Test-Path $mpath) { $ALL_MODULES += ";$((Get-Item $mpath).FullName)" } else { $ALL_MODULES += ";$mpath" }
+$WEST_YML   = [System.IO.Path]::Combine($CONFIG_DIR, 'west.yml')
+if (Test-Path $WEST_YML) {
+    $westText = Get-Content $WEST_YML -Raw
+    if ($westText -match '(?ms)^\s*projects:\s*\n(.*?)(?=^\S|\z)') {
+        $projBlock = $matches[1]
+        foreach ($pm in [regex]::Matches($projBlock, '(?m)^\s*-\s*name:\s*([^\r\n]+)')) {
+            $m = $pm.Groups[1].Value.Trim().Trim('"').Trim("'")
+            if (-not $m -or $m -eq 'zmk') { continue }
+            $mpath = [System.IO.Path]::Combine($parentDir, $m)
+            if (Test-Path $mpath) { $ALL_MODULES += ";$((Get-Item $mpath).FullName)" } else { $ALL_MODULES += ";$mpath" }
+        }
+    }
+} else {
+    Write-Host "WARNING: west.yml not found at $WEST_YML; modules not discovered" -ForegroundColor Yellow
 }
 
 Write-Host "======================================================="
