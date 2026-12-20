@@ -75,10 +75,12 @@
             display-name = "Base";
 
             // -----------------------------------------------------------------------------------------
-            // |  ESC |  Q  |  W  |  E  |  R  |  T  |   |  Y  |  U   |  I  |  O  |  P  |  [  |
-            // |  `   |  A  |  S  |  D  |  F  |  G  |   |  H  |  J   |  K  |  L  |  ;  |  '  |
-            // | SHFT |  Z  |  X  |  C  |  V  |  B  |   |  N  |  M   |  ,  |  .  |  /  |  ]  |
-            //                    |     | LWR | SPC |   | ENT | RSE  | ALT |
+            // Positions 0-41, row-major: 12 keys/row + 6 thumbs. Homerow: KEY+HELD-MOD. Thumb/mt: TAP/HOLD.
+            // |  `   |  Q  |  W  |  E  |  R  |  T  |  Y  |  U  |  I  |  O  |  P  |  [   |
+            // | ESC  | A+LW| S+LA| D+LS| F+LC|  G  |  H  | J+RC| K+RS| L+RA| ;+RW| '    |
+            // |      |  Z  |  X  |  C  |  V  |  B  |  N  |  M  |  ,  |  .  |  /  |  ]   |
+            // | LC(B)|SPC/FN| SPC |RET/SYM|BS/NUM|  REP |
+            // FN=Function(L2)  NUM=Number(L1)  SYM=Symbol(L4)   pos 35: tap / , hold \
 
             bindings = <
 &kp GRAVE   &kp Q            &kp W            &kp E              &kp R         &kp T        &kp Y         &kp U            &kp I               &kp O             &kp P                     &kp LEFT_BRACKET
@@ -92,10 +94,10 @@
             display-name = "Number";
 
             // -----------------------------------------------------------------------------------------
-            // |      |     |     | ARU |     |     |   |     |  7  |  8  |  9  |  0  |      |
-            // |      |     | ARL | ARD | ARR |  [  |   |  ]  |  4  |  5  |  6  |  -  |      |
-            // | CTRL |     |     |     |     |     |   |     |  1  |  2  |  3  |  =  |      |
-            //                    |SHFT |     |     |   |     |     |     |
+            // |      |  !  |  @  |  #  |  $  |     |     |  7  |  8  |  9  |  0  |     |
+            // |      |  %  |  ^  |  &  |  *  |  [  |  ]  |  4  |  5  |  6  |  -  |     |
+            // |      |  _  |  +  |  (  |  )  |     |     |  1  |  2  |  3  |  =  |     |
+            // | LC   | tr |  LS |     | tr |     |   (tr = trans to Base)
 
             bindings = <
 &none  &kp EXCL        &kp AT_SIGN  &kp POUND             &kp DOLLAR             &none               &none              &kp N7  &kp N8  &kp N9  &kp N0     &none
@@ -109,10 +111,10 @@
             display-name = "Function";
 
             // -----------------------------------------------------------------------------------------
-            // |      |  F1 |  F2 |  F3 |  F4 |     |   |     | INS | HOM | PUP | VUP |      |
-            // | BTCLR|  F5 |  F6 |  F7 |  F8 | BT0 |   |     | DEL | END | PDN | VDN |      |
-            // |      |  F9 | F10 | F11 | F12 |     |   |     | PRV | PPS | FWD | MUT |      |
-            //                    |     |     |     |   |     |     |     |
+            // |      | F1 | F2 | F3 | F4 |    |    | INS| HOM| PUP| VOL+|    |
+            // |      | F5 | F6 | F7 | F8 |    |    | DEL| END| PDN| VOL-|    |
+            // |      | F9| F10|F11|F12|    |    | PRV|PPS| FWD|MUTE |    |
+            // |      | tr |    |    | tr |    |   (tr = trans to Base)
 
             bindings = <
 &none  &kp F1  &kp F2   &kp F3   &kp F4   &none    &none  &kp INSERT  &kp HOME          &kp PAGE_UP    &kp C_VOLUME_UP    &none
