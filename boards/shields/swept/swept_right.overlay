@@ -42,3 +42,13 @@
         switch-xy;
     };
 };
+
+/ {
+	ptp_source {
+		compatible = "zmk,ptp-source";
+		device = <&tps43>;
+		profile-id = <SWEPT_PTP_PROFILE>;
+		x-max = <SWEPT_PTP_X_MAX>;
+		y-max = <SWEPT_PTP_Y_MAX>;
+	};
+};
