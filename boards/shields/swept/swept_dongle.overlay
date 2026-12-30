@@ -7,7 +7,18 @@
 #include <dt-bindings/zmk/matrix_transform.h>
 #include "swept_common.dtsi"
 
+#ifndef SWEPT_PTP_PROBE_WIDTH
+#define SWEPT_PTP_PROBE_WIDTH SWEPT_PTP_WIDTH
+#endif
+
 / {
+    ptp_usb_probe {
+        compatible = "zmk,ptp-usb-probe";
+        x-max = <SWEPT_PTP_X_MAX>;
+        y-max = <SWEPT_PTP_Y_MAX>;
+        width = <SWEPT_PTP_PROBE_WIDTH>;
+        height = <SWEPT_PTP_HEIGHT>;
+    };
     chosen {
         zmk,matrix_transform = &mock_transform;
     };

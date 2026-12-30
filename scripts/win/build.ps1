@@ -76,6 +76,8 @@ Write-Host "-------------------------------------------------------" -Foreground
 $yaml = Get-Content $YAML_FILE -Raw
 $blocks = $yaml -split '(?m)^\s*-\s*'
 $jobs = @()
+$widePtpProbe = $env:SWEPT_PTP_USB_PROBE -eq 'wide'
+$buildPtpProbe = $widePtpProbe -or $env:SWEPT_PTP_USB_PROBE -eq '1'
 
 foreach ($block in $blocks) {
     if ([string]::IsNullOrWhiteSpace($block) -or $block -notmatch 'board:') { continue }
@@ -101,6 +103,7 @@ foreach ($block in $blocks) {
     }
 
     if (-not $board) { continue }
+    if ($buildPtpProbe -and $shield -notmatch '(^|\s)swept_dongle(\s|$)') { continue }
 
     $safeBoardName  = $board.Replace("/", "_").Replace("\", "_")
     $safeShieldName = $shield.Replace(" ", "_")
@@ -113,17 +116,29 @@ foreach ($block in $blocks) {
         $fileName = $safeBoardName + ".uf2"
     }
 
+    if ($buildPtpProbe) {
+        $snippet = 'ptp-usb-probe'
+        $fileName = if ($widePtpProbe) { 'dongle-ptp-usb-probe-wide.uf2' } else { 'dongle-ptp-usb-probe.uf2' }
+    }
+
     $displayName = if ($shield) { "$shield ($board)" } else { $board }
     Write-Host "[Spawned] Build for $displayName" -ForegroundColor Yellow
 
     $uniqueBuildDir = if ($shield) { "build/${safeShieldName}_${safeBoardName}" } else { "build/$safeBoardName" }
+    if ($buildPtpProbe) { $uniqueBuildDir += '_ptp_usb_probe' }
+    # The wide variant is a synthetic USB geometry test, separate from the TPS43 profile.
+    $probeGeometryArg = ''
+    if ($widePtpProbe) {
+        $uniqueBuildDir += '_wide'
+        $probeGeometryArg = '-DDTS_EXTRA_CPPFLAGS=-DSWEPT_PTP_PROBE_WIDTH=700'
+    }
     $shieldArg = if ($shield) { "-DSHIELD='$shield'" } else { "" }
 
     $snippetArg = if ($snippet) { "-S '$snippet'" } else { "" }
 
     # Script block modifications: We redirect 2>&1 (error streams) into variables inside the job
     # and return a structured object carrying success/fail state and the raw compilation log log.
-    $sb = "Set-Location '$ZMK_DIR'; `$log = west build -d '$uniqueBuildDir' -p always -b '$board' $snippetArg -- $shieldArg -DZMK_CONFIG='$CONFIG_DIR' -DSHIELD_DIRS='$CONFIG_DIR' -DZMK_EXTRA_MODULES='$ALL_MODULES' 2>&1; if (`$LASTEXITCODE -eq 0) { Copy-Item '$uniqueBuildDir/zephyr/zmk.uf2' '$OUTPUT_DIR\$fileName' -Force; return [PSCustomObject]@{ Status='SUCCESS'; Display='$displayName'; File='$fileName'; Log='' } } else { return [PSCustomObject]@{ Status='FAILED'; Display='$displayName'; File='$fileName'; Log=(`$log | Out-String) } }"
+    $sb = "Set-Location '$ZMK_DIR'; `$log = west build -d '$uniqueBuildDir' -p always -b '$board' $snippetArg -- $shieldArg $probeGeometryArg -DZMK_CONFIG='$CONFIG_DIR' -DSHIELD_DIRS='$CONFIG_DIR' -DZMK_EXTRA_MODULES='$ALL_MODULES' 2>&1; if (`$LASTEXITCODE -eq 0) { Copy-Item '$uniqueBuildDir/zephyr/zmk.uf2' '$OUTPUT_DIR\$fileName' -Force; return [PSCustomObject]@{ Status='SUCCESS'; Display='$displayName'; File='$fileName'; Log='' } } else { return [PSCustomObject]@{ Status='FAILED'; Display='$displayName'; File='$fileName'; Log=(`$log | Out-String) } }"
     $scriptBlock = [scriptblock]::Create($sb)
 
     $jobs += Start-Job -ScriptBlock $scriptBlock
