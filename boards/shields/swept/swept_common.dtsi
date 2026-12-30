@@ -7,8 +7,9 @@
 /* Nominal post-switch geometry. Confirm against each mounted sensor. */
 #if SWEPT_PTP_PROFILE == 1
 #define SWEPT_PTP_PRODUCT 58
-#define SWEPT_PTP_X_MAX 1792
-#define SWEPT_PTP_Y_MAX 2048
+/* Resolution register readback from the installed TPS43, firmware v2.1. */
+#define SWEPT_PTP_X_MAX 1024
+#define SWEPT_PTP_Y_MAX 1024
 #define SWEPT_PTP_WIDTH 400
 #define SWEPT_PTP_HEIGHT 430
 #elif SWEPT_PTP_PROFILE == 2
