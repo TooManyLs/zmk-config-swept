@@ -1,12 +1,14 @@
 # ZMK PTP Driver for Azoteq IQS5xx — Implementation Plan
 
 **Status:** proposal, ready for review
-**Date:** 2026-12-30
+**Date:** 2026-12-31 (Rev 4)
 **Trees:** ZMK @ `D:\code\zmk` (Zephyr `v4.1.0+zmk-fixes`, per `app/west.yml`) · config repo @ `D:\code\keyboard\zmk-config-swept`
 **Hardware:** Azoteq IQS5xx-B000 family trackpad (IQS550 / IQS572 / IQS525), datasheet Rev 2.1 (Sep 2019)
 **Scope note — blank slate:** this plan was written *without* consulting the existing `zmk-driver-azoteq-iqs5xx` module implementation. Only its externally visible surface (the devicetree node in `swept_right.overlay`, the `CONFIG_INPUT_AZOTEQ_IQS5XX` symbol in `swept.conf`, and the `west.yml` wiring) is referenced, for the migration section (§8).
 
 **Rev 3 (2026-12-30, owner decision):** single product path — **OS-native Windows Precision Touchpad only**. The driver's only output is the absolute multitouch stream (protocol-B `ABS_MT_*`); a central **PTP sink** on the ZMK side serializes them into a Windows Precision Touchpad HID collection, and **Windows shows Settings → Bluetooth & devices → Touchpad and performs all gesture recognition itself** (gap plan §5–§8). **Retired:** chip-gesture-engine usage (0x06B7/0x06B8 enables, 0x06B9–0x06CE params, 0x000D/0x000E events — disabled at init, kept as hardware reference in §4.4/Appendix B), driver-side gesture recognizer, ZMK gesture processors, mouse-emulation output modes and all REL/BTN emission. The overlay target keeps hardware + orientation properties only (§6.2, §8). This note supersedes contradicting sections (§4.4, §5.2–§5.3, §6.6–§6.8, §7, §9.3, §11). *Rev 2 history: the PTP core was established as the absolute multitouch stream; gesture recognition was to move to the consumer layer.*
+
+**Rev 4 (2026-12-31, design review 3):** three P0 corrections folded. (1) **Descriptor budget:** the composite BLE Report Map overflows the 512-byte ATT attribute limit (PoC PTP descriptor alone = 493 B counted; ZMK map ≈ 233 B) — G4a must build/parse the full map with a `sizeof ≤ 512` assert and initialize HID globals at collection boundaries (§5.4, §8; gap plan §8). (2) **Snapshot transport:** the split path carries each completed touch frame as one 46-byte delivery unit through a dedicated queue path instead of per-event triplets through three lossy queues — new work item G2b (gap plan §7.1); Type B events remain for local consumers. (3) **Slot decode:** the frame state machine scans **all five hardware slots** with a strength≠0 presence test instead of iterating `0..finger_count-1` (§6.6). Also folded: stationary-contact polling schedule (§6.5/§6.6 — `TP_EVENT` is change-triggered only), overflow latch resume condition (§6.6 R9), End-Comm-Window encoding resolved (§3.4/§6.5), report-period write policy resolved (§4.2), Kconfig gating by DT node (§6.3), init ATI wait + frame-state-before-IRQ ordering (§6.4), lifecycle/close-contacts-before-reset (§6.9/§6.10), west.yml ZMK pin (§8), Linux iqs5xx.c hot-path semantics consulted (§3.2 reference).
 
 ---
 
@@ -17,7 +19,7 @@
 A from-scratch Zephyr input driver module that makes an IQS5xx-based multitouch trackpad work as a ZMK pointing device on the Swept split keyboard:
 
 - right half (peripheral, `nice_nano`) hosts the chip on `pro_micro_i2c` @ 0x74, RDY on `pro_micro 1`, NRST on `pro_micro 0`;
-- dongle (central, `xiao_ble`, BLE central + USB HID) consumes the events through the existing `zmk,input-split` → `zmk,input-listener` chain and emits standard mouse reports;
+- dongle (central, `xiao_ble`, BLE central + USB HID) consumes the touch frames through the split transport and a dedicated **PTP sink** (new `zmk,input-ptp` consumer — gap plan §5) and serializes them into the Windows PTP HID collection; the `zmk,input-listener` chain is **not** this device's consumer (mouse-emulation era retired, Rev 3);
 - the driver feeds ZMK's roadmap item **"Multitouch Touchpads (PTP)"** (`docs/docs/intro.mdx`, status 🚧) through a single path (owner decision 2026-12-30): protocol-B `ABS_MT_*` frames → ZMK central PTP sink → Windows Precision Touchpad HID collection → **native Windows touchpad settings and gestures** (ZMK-side design: companion gap plan).
 
 ### Non-goals
@@ -105,9 +107,9 @@ Module facts (ProxSense Standard Trackpad Module datasheet v1.06, Aug 2025): bot
 - Up to 5 fingers tracked; "Number of fingers" (0x0011) plus per-finger absolute X/Y, strength, area.
 - XY data: each row/column provides 256 points; `Resolution X/Y` registers (0x066E–0x0671) give the total output range; relative values are signed 16-bit deltas in these units (§5.2.2).
 - Autonomous sensing-mode machine (§4): Active → Idle-Touch → Idle → LP1 → LP2, driven by per-mode report rates (0x057A–0x0583) and timeouts (0x0584–0x0587). `CHARGING_MODE` (System Info 0 bits 2–0) reports the current mode: 000 Active, 001 Idle-Touch, 010 Idle, 011 LP1, 100 LP2.
-- Report rates depend on variant/matrix — typical single-touch, all-channels-active: datasheet overview cites 100/135/190 Hz and the module datasheet confirms IQS550 ≈ 100 Hz (TPS65); smaller matrices scan faster (exact per-variant mapping confirmed at M1 via 0x000C). Per-mode rates are GUI-configurable (0x057A–0x0583); the GUI-programmed defaults decide. The driver does not change them in v1.
+- Report rates depend on variant/matrix — typical single-touch, all-channels-active: datasheet overview cites 100/135/190 Hz and the module datasheet confirms IQS550 ≈ 100 Hz (TPS65); smaller matrices scan faster (exact per-variant mapping confirmed at M1 via 0x000C). Per-mode rates are GUI-configurable (addresses verified against the §8.10 register table 2026-12-31: Active **0x057A–0x057B**, Idle-touch **0x057C–0x057D**, Idle 0x057E–0x057F, LP1 0x0580–0x0581, LP2 0x0582–0x0583 — 2-byte registers, high byte first). **Write policy (review 3 resolution of the §3.3/§4.2 contradiction):** GUI values stand unless a devicetree property overrides them (`report-rate-active-ms` → 0x057A, `report-rate-idle-touch-ms` → 0x057C — §6.2); the driver reads back and logs the effective values at init. Mode timeouts (0x0584–0x0587) and the I²C timeout (0x058A) stay GUI-owned in v1.
 - **Firmware-generation gate:** these variants ship with **B000** platform firmware (generic project number = 15, datasheet §7.9.2). Pre-B000 modules (A000 generation; legacy protocol per AZD067, Nov 2012) use 8-bit address-commands and a different 7-byte finger layout (ID+X+Y+TouchStrength vs B000's AbsX+AbsY+strength+area — same stride, silently incompatible). Init gates on the project number (§6.4 step 3), never on product number alone.
-- **Mainline validation reference:** Linux mainline carries `drivers/input/touchscreen/iqs5xx.c` (+ `azoteq,iqs5xx.yaml` DT binding, maintainer Jeff LaBundy) covering IQS550/572/525 — up to five independent contacts, absolute multitouch reporting. An independently merged implementation of this exact chip family; useful as an optional cross-check of register semantics (finger stride, byte order, rate handling) at M1. Not consulted for this plan (blank-slate applies to the existing ZMK azoteq module); lifting it for the driver is an owner decision.
+- **Mainline validation reference:** Linux mainline carries `drivers/input/touchscreen/iqs5xx.c` (+ `azoteq,iqs5xx.yaml` DT binding, maintainer Jeff LaBundy) covering IQS550/572/525 — up to five independent contacts, absolute multitouch reporting. An independently merged implementation of this exact chip family. **Consulted 2026-12-31 (review 3)** for hot-path semantics only — the blank-slate rule applies to the existing *ZMK azoteq module*, not to mainline: all-slot iteration with nonzero big-endian strength as the presence test, `SHOW_RESET` checked before decoding, End-Comm-Window as a single byte to 0xEEEE, and a ~250 ms post-init wait for auto-ATI clock stretching are all folded into §6.4–§6.6 on the review's recommendation. Register semantics (finger stride, byte order, rate handling) remain an M1 cross-check item.
 
 ### 3.2 Wiring on the Swept (from `swept_right.overlay`, unchanged by this plan)
 
@@ -146,7 +148,7 @@ The chip ships with non-volatile defaults programmed by the Azoteq ProxSense GUI
 
 - **16-bit register addressing.** Random read: write reg-high, reg-low, repeated start, read N bytes, NACK. Current-address read also supported; `Default read address` (0x0675–0x0676) can be set to 0x0000 so a plain read starts there (optional optimization; v1 uses random reads).
 - **RDY / communication windows.** RDY goes high when the chip has new data (or when enabled events occur in event mode). The master must service the window; an `I2C timeout` (0x058A, ms) closes it unilaterally if not serviced (§8.6).
-- **End Communication Window.** A STOP does *not* close the window; the master must write any byte to address `0xEEEE` (§8.7, Fig 8.5 — confirm exact byte encoding against the figure at implementation). The driver does this after every read so the next sensing cycle can start and RDY drops promptly.
+- **End Communication Window.** A STOP does *not* close the window; the master must write **a single byte (any data)** to address `0xEEEE`, then STOP (§8.7 — encoding resolved 2026-12-31: "write End Communication Window command, a single byte (any data) to the address 0xEEEE, followed by a STOP"; the Linux driver writes 0x00). RDY drops after the write, closing the window and letting the next sensing cycle start. The driver does this after **every read and every write transaction** (including init writes and recovery paths), not just reads.
 - **Event mode** (System Config 1, 0x058F): `EVENT_MODE` (bit 0) gates window opening to enabled events — `TP_EVENT` (bit 2, touch activity), `GESTURE_EVENT` (bit 1), plus PROX/TOUCH/SNAP/ALP_PROX/REATI events and `SW_INPUT_EVENT` (System Config 0 bit 4). Default driver setup (Rev 3): `EVENT_MODE=1, TP_EVENT=1`, `GESTURE_EVENT=0`, all others cleared → RDY fires on touch activity only.
 - **Forced communication / low-power wake:** in a low-power state the chip NACKs the first address attempt; the master must retry after ≥ 150 µs (§8.8.2). Same pattern applies after `SUSPEND` wake (§7.3).
 - **Suspend:** System Control 1 bit 0 → < 1 µA; wake via I²C addressing (NACK→ACK pattern) or SW_IN pin (§7.3.2, not wired on this board); auto-reseed after wake; the suspend bit must be cleared in the waking session.
@@ -205,7 +207,7 @@ Verified by text extraction cross-checked against rendered page images (pp. 31, 
 | 0x058E | **System Config 0**: b7 MANUAL_CONTROL, b6 SETUP_COMPLETE, b5 WDT, b4 SW_INPUT_EVENT, b3 ALP_REATI, b2 REATI, b1 SW_INPUT_SELECT, b0 SW_INPUT |
 | 0x058F | **System Config 1**: b7 PROX_EVENT … b2 TP_EVENT, b1 GESTURE_EVENT, b0 EVENT_MODE |
 | 0x0592–0x0593 | Snap threshold |
-| 0x0632 | Filter Config 0: b0 IIR_FILTER, b1 MAV_FILTER, b2 IIR_SELECT, b3 ALP_COUNT_FILTER *(bit order from garbled extraction — confirm vs p. 33 table at implementation)* |
+| 0x0632 | Filter Config 0: b0 IIR_FILTER, b1 MAV_FILTER, b2 IIR_SELECT, b3 ALP_COUNT_FILTER *(bit order verified 2026-12-31 against §8.10.11 "Filter Settings 0", p. 43 — review 3 closes the garbled-extraction caveat)* |
 | 0x0633–0x063A | Beta registers: XY static (0x0633), ALP count (0x0634), ALP1/ALP2 LTA (0x0635–36), XY dynamic bottom beta (0x0637), lower speed (0x0638), upper speed (0x0639–3A) |
 | 0x065E–0x0665 | Hardware Settings A–D (GUI territory — driver never writes) |
 | 0x0669 | **XY Config 0**: b3 PALM_REJECT, b2 SWITCH_XY_AXIS, b1 FLIP_Y, b0 FLIP_X |
@@ -221,7 +223,7 @@ Verified by text extraction cross-checked against rendered page images (pp. 31, 
 | 0x06B8 | **Multi Finger Gestures**: b0 2_FINGER_TAP, b1 SCROLL, b2 ZOOM |
 | 0x06B9–0x06CE | Gesture parameters (Appendix B) |
 
-Registers the driver deliberately does **not** touch in v1: report rates/timeouts (0x057A–0x058A), tuning multipliers (0x0596–0x062E), channel mappings (0x063D–0x065D), hardware settings (0x065E–0x0665), debounce (0x0679–0x067A).
+Registers the driver deliberately does **not** touch in v1: mode timeouts (0x0584–0x0587), I²C timeout (0x058A), tuning multipliers (0x0596–0x062E), channel mappings (0x063D–0x065D), hardware settings (0x065E–0x0665), debounce (0x0679–0x067A). Report *rates* (0x057A–0x0583) follow the §4.2 policy: GUI values stand unless a DT property overrides them; effective values read back at init.
 
 ### 4.3 Status bit definitions
 
@@ -276,9 +278,9 @@ Disconnect note: the old constraint "all click state must use BTN_* codes" (spli
 - **User feel = Windows settings:** scroll speed, tap sensitivity, gesture thresholds are host-side OS features of the native touchpad experience — the point of the OS-native decision.
 - Descriptor coordinate items (logical/physical ranges) derive from Resolution registers (0x066E/0x0670) + per-module pad dimensions (TPS43: 43×40 mm; TPS65: 65×49 mm — gap plan §8.1); native counts yield ~1060–1210 DPI on both modules (≥300 DPI gate ✓). The driver does no scaling and no clamping of absolute values; the descriptor is built per board (each build targets one module).
 
-### 5.4 Split transport capacity
+### 5.4 Split transport capacity (Rev 4: snapshot transport — review 3 P0)
 
-`struct zmk_split_transport_peripheral_event.data.input_event` = `{reg u8, sync u8, type u8, code u16, value i32}` packed — MT frames run up to ~26 events (5 contacts × slot/tracking/XY/pressure + sync). At HCK-target rates (125 Hz single / 100 Hz multi; report-rate register 0x057A is in **ms** — gap plan §7–§8) that is ≈ 1–1.5 k events/s: link load is a measured acceptance item (§9.3 M5); mitigations in gap plan §7.1.
+`struct zmk_split_transport_peripheral_event.data.input_event` = `{reg u8, sync u8, type u8, code u16, value i32}` packed (8 bytes — `service.h`) — per-event forwarding is **retired for the host-facing touch stream**: the triplet crosses three lossy queues on the way to the dongle (Zephyr input queue 16 — silent drops in syswq context; split peripheral input queue 32 — oldest evicted; central event queue **5** — shared with key events, `K_NO_WAIT` puts unchecked), and a five-finger frame at 100–125 Hz is 13–33 events/frame ≈ 1.3–4 k notifications/s ≈ 13–30 kB/s (arithmetic, corrected — the Rev 3 "1.6–4 kB/s" figure was ~8× too low). One lost SLOT, TRACKING_ID or final release corrupts sink state irreparably. Instead the driver emits each completed frame as **one 46-byte snapshot** (seq / capture time / active mask / status + 5 × {32-bit tracking ID, X16, Y16}) through a new split characteristic with a dedicated queue path that bypasses the event queues (design: gap plan §7.1, work item **G2b**; split ATT MTU ≥ 49 — both ends are Zephyr, configurable). Type B `ABS_MT_*` events remain on the existing path for **local consumers only** (debug, processors); pressure stays local (the PTP report omits it). After the change: ~5–7 kB/s and ~125 notifications/s at HCK rates — link load and keyboard p95/p99 latency stay measured acceptance items (§9.3 M5, gap plan §9.2).
 
 ### 5.5 Input thread context
 
@@ -345,7 +347,7 @@ Binding YAML skeleton:
 
 ```yaml
 compatible: "azoteq,iqs5xx"
-include: [base.yaml]   # + i2c-device.yaml semantics via bus node
+include: [base.yaml, i2c-device.yaml]
 properties:
   reg: { required: true }
   reset-gpios: { type: phandle-array }
@@ -358,8 +360,11 @@ properties:
 ```
 menuconfig INPUT_IQS5XX
     bool "Azoteq IQS5xx trackpad input driver"
-    depends on I2C && INPUT
-    select INPUT            # (pattern follows other ZMK pointing drivers)
+    depends on DT_HAS_AZOTEQ_IQS5XX_ENABLED
+                          # gate on the DT node, not the bus (review 3): the Swept
+                          # shield enables I2C for ALL roles (Kconfig.defconfig
+                          # SHIELD_SWEPT_*), so I2C cannot identify the right half
+    select INPUT            # no `depends on INPUT` — that combination is circular
 
 config INPUT_IQS5XX_POLLING
     bool "Poll RDY instead of interrupt (no rdy-gpios)"
@@ -372,31 +377,32 @@ config INPUT_IQS5XX_LOG_FRAME_DATA
     default n
 ```
 
-Init priority: `CONFIG_INPUT_IQS5XX_INIT_PRIORITY` (default 50, POST_KERNEL — after the I2C bus device is ready). Workqueue: system workqueue (short transfers); no dedicated thread.
+Init priority: `CONFIG_INPUT_IQS5XX_INIT_PRIORITY` (default 50, POST_KERNEL — after the I2C bus device is ready; review 3: verify bus ordering at bring-up rather than assuming it). Workqueue: system workqueue (short transfers); no dedicated thread. Context note: driver work runs in syswq context — `input_report` from there is nonblocking (Zephyr `input.c` forces `K_NO_WAIT` and silently drops on a full queue), so the driver must tolerate local event drops; the snapshot transport (gap plan §7.1) removes that exposure for the host-facing path.
 
 ### 6.4 Init sequence (`DEVICE_DT_INST_DEFINE`, POST_KERNEL)
 
 1. Acquire I2C target (`DEVICE_DT_GET` of the bus), verify device ready.
 2. Hardware reset if `reset-gpios` present: assert ≥ 10 ms, deassert. (Software reset via System Control 1 b1 only as fallback when no GPIO.)
-3. Boot wait: poll product number (0x0000) with backoff (e.g., 20 × 10 ms) until one of {40, 58, 52}; store variant; else `-ENODEV`. Then the firmware-generation gate: project number (0x0002) must be 15 (B000 generic project, §7.9.2) — mismatch → LOG_ERR("pre-B000 firmware — incompatible protocol") + `-ENODEV` (legacy AZD067-generation parts share product number 40 but speak an incompatible address-command protocol with a different finger layout — silent-misparse trap, §3.1). (Confirm power-up timing in §10.2.2 during implementation.)
+3. Boot wait: poll product number (0x0000) with backoff (e.g., 20 × 10 ms) until one of {40, 58, 52}; store variant; else `-ENODEV`. Auto-ATI after reset stretches the clock and can NACK/extend early accesses — budget ≥ 250 ms of bounded retry before declaring failure (Linux precedent: `msleep(250)` after init — "extended clock stretching" during ATI; review 3). Then the firmware-generation gate: project number (0x0002) must be 15 (B000 generic project, §7.9.2) — mismatch → LOG_ERR("pre-B000 firmware — incompatible protocol") + `-ENODEV` (legacy AZD067-generation parts share product number 40 but speak an incompatible address-command protocol with a different finger layout — silent-misparse trap, §3.1). (Confirm power-up timing in §10.2.2 during implementation.)
 4. Identity log (LOG_INF): product number, project/major/minor version, unique ID (0xF000–0xF00B), export file version (0x0677), bootloader status (0x0006), previous cycle time (0x000C).
 5. Reset handshake: if SHOW_RESET (0x000F b7) → write ACK_RESET (0x0431 b7).
 6. Setup check: read System Config 0 (0x058E); if SETUP_COMPLETE (b6) == 0 → set it (starts the auto-start procedure).
 7. Apply devicetree properties (§6.2) — read-modify-write where bits share a register; log every write at DBG level. Unknown/unsupported property values → `-EINVAL` at init (fail fast).
 8. Event mode: read System Config 1 (0x058F); set EVENT_MODE|TP_EVENT, clear GESTURE_EVENT + PROX/TOUCH/SNAP/ALP_PROX/REATI events (unless `no-event-mode`).
 8a. **Disable chip gesture engine (Rev 3):** write 0 to Gesture Enables 0x06B7/0x06B8 (overrides any GUI-default enables); gesture parameters 0x06B9–0x06CE untouched.
-9. Arm input: `gpio_add_callback` on RDY rising edge (and falling, for window bookkeeping) → submit work item; or start polling `k_work_delayable` at ~10 ms if `rdy-gpios` absent / `CONFIG_INPUT_IQS5XX_POLLING`.
-10. Initialize frame state (no contacts tracked, per-slot previous state invalid, tracking-ID allocator fresh). LOG_INF "ready".
+9. **Initialize frame state first** (no contacts tracked, per-slot previous state invalid, tracking-ID allocator fresh, snapshot seq/epoch zeroed) — before any interrupt can fire (review 3: the state must exist before the IRQ path is live).
+10. Arm input: `gpio_add_callback` on RDY **rising** edge for reads (the falling edge only closes the window — bookkeeping handled separately); or start polling `k_work_delayable` at ~10 ms if `rdy-gpios` absent / `CONFIG_INPUT_IQS5XX_POLLING`. LOG_INF "ready".
 
 ### 6.5 Hot path: RDY → burst read → decode → emit
 
 - **ISR:** GPIO callback sets `window_open` flag, submits `k_work`. Never touches I2C.
 - **Work item:**
   1. Burst read (one I2C transaction): reg **0x000F**, length **42 B** (0x000F–0x0038: System Info 0/1, finger count, Relative X/Y, finger 1–5 blocks — gesture event registers 0x000D/0x000E excluded, Rev 3). At 400 kHz ≈ 1.1 ms — well inside the ≥ 8 ms report period at the 125 Hz target. (Relative X/Y is no longer consumed — absolute-only stream; the bytes ride along harmlessly.)
-  2. On NACK/timeout: retry once respecting the ≥ 150 µs low-power retry rule (§8.8.2); on second failure: log (throttled), still send End-Window, keep last known state (fail-safe release after N consecutive failures, §6.10).
-  3. Send **End Communication Window**: write any byte to register 0xEEEE (§8.7; confirm exact encoding vs Fig 8.5). This drops RDY and lets the next cycle start.
+  2. On NACK/timeout: retry once respecting the ≥ 150 µs low-power retry rule (§8.8.2); on second failure: log (throttled), still send End-Window, keep last known state (fail-safe release after N consecutive failures, §6.10). Retries stay bounded; the chip I²C-timeout register (0x058A) backstops a stuck window, and a permanently stuck RDY line must not wedge the driver (review 3).
+  3. Send **End Communication Window**: write a single byte (0x00) to register 0xEEEE, then STOP (§8.7 — "a single byte (any data)"; the Linux driver writes 0x00). This drops RDY and lets the next cycle start.
   4. Missed-edge guard: if RDY still reads high after the transaction, re-submit work (never drop a window).
   5. Decode (§4.1 layout; high-byte-first), run the frame state machine (§6.6), emit events with `input_report(dev, ..., K_NO_WAIT)` — `dev` = the driver's own device object (§5.1).
+- **Stationary-contact polling (review 3 P1):** `TP_EVENT` fires only on coordinate change or finger add/remove (§8.8.1) — a stationary finger produces no RDY edge, and once contacts are down the chip may descend into Idle-Touch mode with its own lower duty cycle (§5.6; period 0x057C–0x057D, timeout 0x0585). While any contact is active, a `k_work_delayable` re-reads on a bounded schedule at the target report period regardless of RDY, so every frame carries fresh (or repeated) coordinates; event mode stays for the idle state. The last valid sample is tracked independently of IRQs, and stale contacts expire after a measured deadline (gap plan §4.4/§7.1) — the dongle never replays old frames indefinitely.
 - **Timing budget:** report period ≥ 5 ms (≤ 190 Hz); work + I2C + decode ≪ period. Input thread (1024 B stack on peripherals) handles listener/split/BLE.
 
 ### 6.6 Frame state machine and emission rules (Rev 3: contact lifecycle only)
@@ -405,42 +411,70 @@ Single output mode: protocol-B `ABS_MT_*` (normative spec: gap plan §4). Per-fr
 
 ```
 decode frame → {sysinfo0, sysinfo1, finger_count,
-                finger[1..5] = {abs_x, abs_y, strength, area}}
+                finger[0..4] = {abs_x, abs_y, strength, area}}   # burst 0x000F, 42 B
+
+# status gates BEFORE decoding contacts (review 3):
+if sysinfo0.SHOW_RESET:
+    → ACK_RESET + close all contacts + re-apply volatile config + discard stale work
+      + re-arm; do NOT decode stale contact data (§6.10)
 
 R9  if sysinfo1.TOO_MANY_FINGERS:
-        if any contact active: emit_release_all()     # HCK: report all-up, cease reporting
-        log_wrn throttled; return                     # cease until contacts back within range
+        latch overflow; if any contact active: emit_release_all()   # HCK: report all-up,
+        log_wrn throttled; return                                   # cease all reporting
+        # resume ONLY on a valid zero-contact scan with the flag clear:
+        # finger_count == 0 && !TOO_MANY_FINGERS. §5.3 clears XY data during
+        # overflow, so "count fits again" cannot prove release — resuming
+        # there would reopen contacts that never lifted (review 3).
 R8  if sysinfo1.PALM_DETECT:
         if any contact active: emit_release_all()
         return                       # suppress while palm latched; chip clears XY data
                                      # (HCK: spurious contacts never reach the host)
 
+# presence scan over ALL FIVE slots — never iterate 0..finger_count-1 (review 3 P0):
+# slot positions are stable per §5.2.6 ("the same finger will be located in the same
+# position in the memory map"), so lifting finger A in slot 0 leaves B in slot 1 while
+# finger_count == 1; block i lives at 0x0016 + 7*i.
 seen = {}
-for i in 0 .. finger_count-1:
-    slot = chip slot position (stable per §5.2.6; only < configured max-multitouches)
-    if slot not in prev_state:                         # new contact (or slot recycled)
-        id = alloc_tracking_id()                       # monotonic; R2b
-        emit SLOT(slot); emit TRACKING_ID(id); emit POSITION_X/Y; [emit PRESSURE]
-    else:
-        id = prev_state[slot].id
-        emit changed axes only (deadband, gap plan §4.4): POSITION_X/Y, [PRESSURE]
-    seen[slot] = id
-for slot in prev_state not in seen:                    # finger lifted / lost
-    emit SLOT(slot); emit TRACKING_ID(-1)              # release; sink keeps one-frame
-                                                       # tip-up dwell in serialization (§8.1)
+for slot in 0 .. 4:
+    present = (finger[slot].strength != 0)        # big-endian strength = presence test
+                                                  # (Linux iqs5xx precedent; verify on
+                                                  # TPS43 traces at M1)
+    if present && slot >= configured_max_multitouches:
+        log_wrn throttled; continue               # reject out-of-range slots — never
+                                                  # clamp them onto another finger
+    if present:
+        if slot not in prev_state:                 # new contact (or slot recycled)
+            id = alloc_tracking_id()               # monotonic; nonnegative through
+                                                   # wrap; -1 reserved for release; R2b
+            emit SLOT(slot); emit TRACKING_ID(id); emit POSITION_X; emit POSITION_Y;
+            [emit PRESSURE]                        # always both axes on start
+        else:                                      # existing contact — the slot
+            id = prev_state[slot].id                # selection precedes EVERY changed
+            if slot != current_emitted_slot:        # group, including single-axis moves
+                emit SLOT(slot)                     # (line-426 omission fixed, review
+            emit changed axes only (deadband,       #  3): POSITION_X/Y, [PRESSURE]
+            seen[slot] = id
+    cross-check: present-count == finger_count (0x0011); mismatch → LOG_WRN,
+                 trust the presence scan
+for slot in prev_state not in seen:                # finger lifted / lost
+    emit SLOT(slot); emit TRACKING_ID(-1)          # release; sink keeps one-frame
+                                                   # tip-up dwell in serialization (§8.1)
 prev_state = seen
 
 emit sync on the frame's last emitted event (R2); no events → no sync, no frame (R1)
+# snapshot transport (Rev 4): the completed frame ALSO goes out as one 46-byte
+# snapshot record (gap plan §7.1 / G2b) — the Type B events above serve local
+# consumers only; the host path is the atomic snapshot.
 ```
 
 Rules (Rev 3 set; the mouse-era R3–R6/R10–R13/R15 are retired with the REL/BTN path):
 
-- **R1** Idle frames emit nothing (no sync) — keeps the split link and dongle CPU quiet. Internal-link optimization only: the Windows-facing side must keep stationary contacts reporting (HCK — gap plan §4.4/§8.1).
+- **R1** Idle frames emit nothing (no sync) — keeps the split link and dongle CPU quiet. Event mode covers the idle state only: while contacts are active the §6.5 polling schedule keeps frames flowing even when coordinates repeat (HCK stationary-contact rule — gap plan §4.4/§8.1; review 3 P1).
 - **R2** Exactly one `sync=true` per emitted frame, on its last event; the sink serializes one PTP report per sync.
 - **R2b (IDs)** Monotonic tracking-ID allocator; IDs constant for the contact's lifetime, reusable after release (Windows Contact ID semantics + HCK contact reliability — gap plan §4.2).
 - **R7** `finger_count == 0` → release all active contacts (TRACKING_ID −1) + sync.
 - **R8** PALM_DETECT → one release-all frame, then suppress frames while latched; on clear, contacts reopen fresh. Never leave phantom contacts (HCK: spurious contacts never reported — chip palm detection is the filter layer).
-- **R9** TOO_MANY_FINGERS → HCK verbatim: "report an up for all contacts and buttons, and cease all reporting until all contacts have been removed" (chip clears XY anyway; LOG_WRN throttled).
+- **R9** TOO_MANY_FINGERS → HCK verbatim: "report an up for all contacts and buttons, and cease all reporting until all contacts have been removed" — then **latch**: resume only on a valid zero-contact scan with the overflow flag clear (`finger_count == 0 && !TOO_MANY_FINGERS`), not merely "count fits again" (§5.3 clears XY during overflow, so a re-fit count with fingers still on the pad cannot prove release — review 3). LOG_WRN throttled.
 - **R14** I2C failure → no state change, except fail-safe release-all after N consecutive failures (§6.10), emitted as TRACKING_ID −1 frames.
 - **R15 (Rev 3)** No KEY or REL events are ever emitted by the pad; the gesture engine is disabled at init (0x06B7/0x06B8 ← 0; GESTURE_EVENT cleared from 0x058F).
 - **R16 (Rev 3)** Report rate: chip configured to the target period (0x057A, ms — ≤ 8 ms / 125 Hz single-contact, ≤ 10 ms / 100 Hz multi per HCK). Typical rates scale inversely with matrix size (datasheet overview cites 100/135/190 Hz; the module datasheet confirms IQS550 ≈ 100 Hz — exact per-variant mapping checked at M1 via Previous Cycle Time 0x000C). HCK figures are **certification** targets, not recognition gates. **Do not chase an unachievable rate:** writing a period below chip capability only sets RR_MISSED — keep the GUI default or an achievable value, and verify the achieved period via 0x000C + the RR_MISSED flag (System Info 1 b3, 0 = achieved). Current-cost reference (§10.2.5): trackpad config @ 10 ms ≈ 2.73 mA (IQS572) vs ≈ 174 µA @ 160 ms.
@@ -460,16 +494,16 @@ Bring-up consequence: the old module's gesture cross-check is no longer availabl
 
 - **Default strategy = the chip's own autonomy:** event mode (RDY only on activity) + automatic mode descent Active → Idle-Touch → Idle → LP1/LP2 with GUI-default timeouts. In low-power proximity the chip is in the < 10 µA class (§10.2.5 notes); exact idle draw depends on GUI defaults — measure at bring-up.
 - **Driver API** (public header, §6.12): `iqs5xx_suspend()` / `iqs5xx_resume()`:
-  - suspend: release all buttons first (assert no drag), write SUSPEND (0x0432 b0).
-  - resume: I²C wake pattern (first access NACKs, retry ≥ 150 µs), clear suspend bit in the waking session, optional RESEED (auto-reseed happens per §7.3 anyway), re-verify event-mode config, re-arm RDY work.
+  - suspend: close all contacts first (release frame — the host must never see a contact survive a power transition), discard stale work items, then write SUSPEND (0x0432 b0) (review 3).
+  - resume: I²C wake pattern (first access NACKs, retry ≥ 150 µs), clear suspend bit in the waking session, optional RESEED (auto-reseed happens per §7.3 anyway), re-apply volatile DT settings (rates/beta/orientation — they may not survive), re-verify event-mode config, re-arm RDY work + the polling schedule, and **require a fresh sample before emitting** (the first frame after resume is read, not replayed; the sink's epoch invalidates pre-suspend state — gap plan §7.1/§7.2).
 - **ZMK integration:** `CONFIG_ZMK_SLEEP=n` today (and `PM_DEVICE=y`), so there is no deep-sleep hook yet — the API exists for future integration (peripheral idle behavior / ZMK power framework). Note: ZMK peripheral VCC-off power behaviors cut chip power entirely; suspend is for MCU-level sleep scenarios only.
 - **SW_IN (optional):** if wired in future, `sw-in-enable` property configures 0x058E b0/b1; SWITCH_STATE (0x0010 b5) can be emitted as a button event; SW_IN also serves as suspend-wake source (§7.3.2). Not wired on the current Swept board — document only.
 
 ### 6.10 Robustness and error handling
 
-- **SHOW_RESET** observed at init *or* in any frame → ACK_RESET + re-apply volatile DT config + re-arm; count occurrences, LOG_WRN throttled.
+- **SHOW_RESET** observed at init *or* in any frame → handled **before normal decoding** (the frame's contact data is stale — review 3): ACK_RESET + close all contacts + re-apply volatile DT config + discard stale work + re-arm; require a fresh sample before emitting again; count occurrences, LOG_WRN throttled.
 - **WDT (~500 ms, §7.5):** if SHOW_RESET appears without host action, suspect the WDT; it can only be disabled via GUI non-volatile programming → hardware action item. Bring-up observation item (§10 risk 4).
-- **I²C errors:** single retry with ≥ 150 µs spacing (low-power NACK rule); after N=5 consecutive failed frames: fail-safe `emit_release_all()` + sync (no stuck buttons), then enter slow-retry backoff (e.g., 100 ms polling) until recovery.
+- **I²C errors:** single retry with ≥ 150 µs spacing (low-power NACK rule); after N=5 consecutive failed frames: fail-safe `emit_release_all()` + sync (no stuck buttons), then enter slow-retry backoff (e.g., 100 ms polling) until recovery. Note (review 3): an unplugged RDY line produces zero failed I²C transactions, so this counter never advances — the polling scheduler (§6.5) plus the sink-side freshness deadline (gap plan §7.1) bound recovery in that case.
 - **Throttled logging:** RR_MISSED, ATI_ERROR, REATI_OCCURRED, ALP error bits → LOG_WRN at most 1/s.
 - **RDY stuck high:** End-Window write every frame + chip I2C-timeout backstop (0x058A).
 - **Boot race:** init retry loop (§6.4 step 3); never assume RDY works before setup-complete.
@@ -510,7 +544,7 @@ Module per §6: chip configured for hardware + orientation only, gesture engine 
 
 ### Stage 2 — ZMK PTP sink + HID collection (gap plan G4a → G1 → G4)
 
-Gating investigation first (re-scoped 2026-12-30): BLE PTP inbox recognition is **proven** (PeronGH/BLE-PTP-PoC — Windows 11 pairs over HOGP, reads the feature reports, sets Input Mode = 3, no host driver); G4a is now ZMK-side HOGP **conformance** validation (GATT property parity source-decoded — holds, ZMK's sets match/exceed the proven esp_hidd (gap plan §8.2); per-report characteristic instances + report-ref descriptors for 0x04–0x08; ATT MTU vs the 256-byte certification blob) + buttonless/mode-0 hard acceptance + host matrix beyond Win11; wired USB from the dongle remains the fallback, still OS-native. Then the `zmk,input-ptp` sink consumer (gap plan §5) + PTP HID collection (descriptor per the proven PoC report-ID scheme — gap plan §8.2; serialization per gap plan §8; feature reports incl. the MS default certification blob; endpoint path).
+Gating investigation first (re-scoped 2026-12-30): BLE PTP inbox recognition is **proven** (PeronGH/BLE-PTP-PoC — Windows 11 pairs over HOGP, reads the feature reports, sets Input Mode = 3, no host driver); G4a is now ZMK-side HOGP **conformance** validation (GATT property parity source-decoded — holds, ZMK's sets match/exceed the proven esp_hidd (gap plan §8.2); per-report characteristic instances + report-ref descriptors for 0x04–0x08; ATT MTU vs the 256-byte certification blob) + buttonless/mode-0 hard acceptance + host matrix beyond Win11; wired USB from the dongle remains the fallback, still OS-native. Then the `zmk,input-ptp` sink consumer (gap plan §5) + PTP HID collection (descriptor per the proven PoC report-ID scheme — gap plan §8.2; serialization per gap plan §8; feature reports incl. the MS default certification blob; endpoint path). **Rev 4 gating additions (review 3):** (1) **Descriptor budget** — the composite BLE Report Map (ZMK map ≈ 233 B + PoC PTP descriptor 493 B ≈ 726 B) exceeds the 512-byte ATT attribute cap; G4a must build + parse the complete map first, assert `sizeof(ble_report_map) <= 512`, explicitly initialize HID globals at collection boundaries (ZMK's mouse collection ends with Logical Min −32768 — `hid.h:211–230`; HID globals persist across collections), and budget the existing collections (gate off the ZMK_POINTING mouse collection for the PTP-only product) before compacting the PTP descriptor — gap plan §8. (2) **Transfer sizes** — the 49-B touch notification needs ATT MTU ≥ 52 (the PoC's truncation log is read-path only; if Windows stays at MTU 23 during live touch the BLE touch path is dead — G4a viability gate), the certification read must be offset-aware (+ Read Blob reconstruction), and USB `HID_INTERRUPT_EP_MPS` must be ≥ 64 (Zephyr default 16) — gap plan §8.2. (3) **Synthetic source** — a 1–5-contact generator runs directly on the dongle with the complete HID map, USB and BLE checked independently, in parallel with M1 (gap plan §9.5 sequencing).
 
 **Acceptance:** valid PTP reports on the wire (analyzer / Windows).
 
@@ -527,7 +561,7 @@ Settings → Touchpad shows the device; native gestures; rate/latency tuned (chi
 ## 8. Config repo integration (Swept migration)
 
 1. **Module repo:** create `D:\code\keyboard\zmk-driver-iqs5xx` (git; remote `TooManyLs`), contents per §6.1.
-2. **`config/west.yml`:** replace the `zmk-driver-azoteq-iqs5xx` entry with `zmk-driver-iqs5xx` (same remote pattern, revision `main`). `scripts/win/build.ps1` discovers sibling module dirs *by west.yml project name* → `ZMK_EXTRA_MODULES` picks the new dir up automatically. **Critical:** remove the old west.yml entry when the new module lands — both dirs on disk is fine (build.ps1 only includes west.yml projects), but two modules declaring the same `azoteq,iqs5xx` compatible in the build would be a DT binding conflict.
+2. **`config/west.yml`:** replace the `zmk-driver-azoteq-iqs5xx` entry with `zmk-driver-iqs5xx` (same remote pattern, revision `main`). `scripts/win/build.ps1` discovers sibling module dirs *by west.yml project name* → `ZMK_EXTRA_MODULES` picks the new dir up automatically. **Critical:** remove the old west.yml entry when the new module lands — both dirs on disk is fine (build.ps1 only includes west.yml projects), but two modules declaring the same `azoteq,iqs5xx` compatible in the build would be a DT binding conflict. **Review 3 addition — pin the ZMK revision too:** the manifest currently tracks `zmk: revision: main` (zmkfirmware upstream). The sink, the snapshot split transport (G2b) and the MT event codes (G0) live in our patched ZMK tree — CI building from west.yml would not see them, while the local `build.ps1` flow (`$ZMK_ROOT` = sibling `zmk` checkout) masks the gap. When G0/G1/G2b land, pin the patched ZMK revision (or point the `zmk` project at our fork remote) alongside the module swap, and run the build matrix from a **clean manifest** (gap plan §9.5/§10).
 3. **Old module dir** `D:\code\keyboard\zmk-driver-azoteq-iqs5xx`: keep on disk until Stage 1 (MT emission) is proven on hardware, then delete (or archive).
 4. **`boards/shields/swept/swept_right.overlay`:** keep node `tps43: iqs5xx@74` (same compatible, same reg/GPIOs). **Rev 3 target: hardware + orientation properties only** — gesture properties are dropped (no mapping; chip gesture engine disabled at init):
 
@@ -585,12 +619,12 @@ Targets from `build.yaml`: `dongle-screen` (xiao_ble//zmk + `swept_dongle dongle
 
 ### 9.3 Per-phase acceptance checklists
 
-**M1 (transport):** frames logged while touching at the expected rate (previous-cycle-time ≈ report period); RDY quiet at idle; End-Window confirmed (RDY drops after each read); manual NRST pulse → SHOW_RESET/ACK_RESET cycle logged; no I2C errors during 10 min of touching.
+**M1 (transport):** frames logged while touching at the expected rate (previous-cycle-time ≈ report period); **stationary finger → frames continue at the polling schedule with repeated coordinates (§6.5)**; RDY quiet at idle (event mode); End-Window confirmed (RDY drops after each read and write; encoding = single byte to 0xEEEE + STOP); manual NRST pulse → SHOW_RESET/ACK_RESET cycle logged with contacts closed before re-arm; no I2C errors during 10 min of touching; all five slot blocks logged with presence/strength values — verify the strength≠0 presence test on TPS43 traces and the 0x0016+7×slot stride.
 
 **M2 (MT emission, flashed right half + dongle):**
 - frame logs show protocol-B sequences with correct slots + tracking IDs: touch 1…5 fingers, lift each, re-touch (IDs stable during lifetime, new IDs after release);
 - palm rest → one release-all frame, then silence until cleared;
-- too-many-fingers → release-all + cease until surface clear;
+- too-many-fingers → one release-all, then silence until a valid zero-contact scan with the overflow flag clear (latched resume — §6.6 R9); a six-contact report never appears;
 - finger lost mid-sequence → TRACKING_ID −1 for that slot only;
 - idle → no frames (RDY quiet); report period at target (previous-cycle-time ≈ period, 125 Hz single-contact capable);
 - absolute ranges sane vs Resolution registers (endianness cross-check, risk 1).
@@ -758,5 +792,5 @@ Estimated effort: M0–M2 is the driver critical path (MT emission + on-hardware
 - **Config repo:** `boards/shields/swept/*`, `config/{west.yml, swept*.conf, *.keymap}`, `build.yaml`, `scripts/win/{build.ps1, build.sh}`, `README.md`.
 - **Module datasheet:** ProxSense Standard Trackpad Module, v1.06 (Aug 2025), 12 pp — TPS43 (43×40 mm, IQS572, 2048×1792) / TPS65 (65×49 mm, IQS550, 3072×2048, ~100 Hz typical, LP2 160 ms); 5-finger XY, 400 kHz I²C, overlay/stack-up, finger sizes, ordering. azoteq.com/images/stories/pdf/proxsense_i2c_trackpad_datasheet.pdf.
 - **AZD067** "IQS5xx Trackpad Communication Interface" Rev 0.01 (Nov 2012) — **legacy** A000-generation protocol (8-bit address-commands 0x00–0x24; per-finger ID+X+Y+TouchStrength). NOT a register-map source (superseded by B000). Consulted for: master-side practices (communication-window/RDY semantics, on-chip I²C timeout + master-watchdog recommendation, NRST held until master setup, 4.7 kΩ pull-ups), the init identity-check pattern (product + project + version), the unexpected-reset re-setup pattern, and the GUI "Export H File" settings workflow (§3.3).
-- **Community PoC / prior art (verified 2026-12-30):** PeronGH/BLE-PTP-PoC — ESP32-S3 BLE HOGP with a standard PTP descriptor; Windows 11 inbox recognition confirmed (pairs, reads feature reports, sets Input Mode = 3, cursor moves; no host driver); descriptor is a byte-for-byte imbushuo `WellspringT2.h` translation; 256-byte certification blob truncated to 20 bytes by the default ATT MTU — Windows still accepted it. badjeff/zmk-hid-ptp + latincompass/zmk-hid-ptp — ZMK secondary-USB-HID-instance PTP modules (MT_SLOT+ABS_X/Y/Z → 5-contact PTP; host-ready keepalive; `mt-slot-offset`). Linux mainline `drivers/input/touchscreen/iqs5xx.c` + `azoteq,iqs5xx.yaml` (IQS550/572/525, five contacts).
-- **Deliberately not consulted:** any implementation files of `zmk-driver-azoteq-iqs5xx` (blank-slate requirement); the Linux mainline iqs5xx driver (available as an M1 cross-check if the owner lifts the stance).
+- **Community PoC / prior art (verified 2026-12-30):** PeronGH/BLE-PTP-PoC — ESP32-S3 BLE HOGP with a standard PTP descriptor; Windows 11 inbox recognition confirmed (pairs, reads feature reports, sets Input Mode = 3, cursor moves; no host driver); descriptor is a byte-for-byte imbushuo `WellspringT2.h` translation; 256-byte certification blob truncated to 20 bytes by the default ATT MTU — Windows still accepted it. badjeff/zmk-hid-ptp + latincompass/zmk-hid-ptp — ZMK secondary-USB-HID-instance PTP modules (MT_SLOT+ABS_X/Y/Z → 5-contact PTP; host-ready keepalive; `mt-slot-offset`). Linux mainline `drivers/input/touchscreen/iqs5xx.c` + `azoteq,iqs5xx.yaml` (IQS550/572/525, five contacts; consulted 2026-12-31 for hot-path semantics: all-slot iteration with strength≠0 presence test, SHOW_RESET before decode, End-Comm single byte to 0xEEEE, ~250 ms ATI wait — driver plan §3.2/§6.4–§6.6).
+- **Deliberately not consulted:** any implementation files of `zmk-driver-azoteq-iqs5xx` (blank-slate requirement). The Linux mainline iqs5xx driver was consulted 2026-12-31 (review 3) for hot-path semantics only — presence test, reset ordering, End-Comm encoding, ATI wait (§3.2/§6.4–§6.6); its register semantics remain an M1 cross-check item.
