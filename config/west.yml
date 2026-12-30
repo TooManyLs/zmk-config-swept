@@ -2,18 +2,16 @@ manifest:
   remotes:
     - name: zmkfirmware
       url-base: https://github.com/zmkfirmware
-    - name: AYM1607
-      url-base: https://github.com/AYM1607
     - name: TooManyLs
       url-base: https://github.com/TooManyLs
   projects:
     - name: zmk
       remote: zmkfirmware
-      revision: main
+      revision: 603bc3c75759ae59ead26d7e772f91157833a2e8
       import: app/west.yml
-    - name: zmk-driver-azoteq-iqs5xx
+    - name: zmk-driver-iqs5xx-ptp
       remote: TooManyLs
-      revision: main
+      revision: exp/ptp-touchpad
     - name: zmk-dongle-screen
       remote: TooManyLs
       revision: upgrade-4.1

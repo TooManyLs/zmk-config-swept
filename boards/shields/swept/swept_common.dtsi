@@ -1,18 +1,22 @@
-/{
-    split_inputs {
-        #address-cells = <1>;
-        #size-cells = <0>;
+/* SPDX-License-Identifier: MIT */
 
-        tps43_split: tps43_split@74 {
-            compatible = "zmk,input-split";
-            reg = <0x74>;
-        };
-    };
- 
-	tps43_listener: tps43_listener {
-        compatible = "zmk,input-listener";
-        status = "disabled";
-        device = <&tps43_split>;
-    };
+#ifndef SWEPT_PTP_PROFILE
+#define SWEPT_PTP_PROFILE 1
+#endif
 
-};
+/* Nominal post-switch geometry. Confirm against each mounted sensor. */
+#if SWEPT_PTP_PROFILE == 1
+#define SWEPT_PTP_PRODUCT 58
+#define SWEPT_PTP_X_MAX 1792
+#define SWEPT_PTP_Y_MAX 2048
+#define SWEPT_PTP_WIDTH 400
+#define SWEPT_PTP_HEIGHT 430
+#elif SWEPT_PTP_PROFILE == 2
+#define SWEPT_PTP_PRODUCT 40
+#define SWEPT_PTP_X_MAX 2048
+#define SWEPT_PTP_Y_MAX 3072
+#define SWEPT_PTP_WIDTH 490
+#define SWEPT_PTP_HEIGHT 650
+#else
+#error "Unsupported Swept touchpad profile"
+#endif
