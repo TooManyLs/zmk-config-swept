@@ -19,6 +19,12 @@
         width = <SWEPT_PTP_PROBE_WIDTH>;
         height = <SWEPT_PTP_HEIGHT>;
     };
+    input_ptp {
+        compatible = "zmk,input-ptp";
+        profile-id = <SWEPT_PTP_PROFILE>;
+        x-max = <SWEPT_PTP_X_MAX>;
+        y-max = <SWEPT_PTP_Y_MAX>;
+    };
     chosen {
         zmk,matrix_transform = &mock_transform;
     };
