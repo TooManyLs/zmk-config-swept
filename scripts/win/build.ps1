@@ -84,6 +84,7 @@ foreach ($block in $blocks) {
     $board = $null
     $shield = ""
     $artifactName = $null
+    $snippet = $null
 
     if ($block -match 'board:\s*([^\r\n]+)') {
         $board = $matches[1].Trim('"').Trim("'").Trim()
@@ -93,6 +94,10 @@ foreach ($block in $blocks) {
     }
     if ($block -match 'artifact-name:\s*([^\r\n]+)') {
         $artifactName = $matches[1].Trim('"').Trim("'").Trim()
+    }
+
+    if ($block -match 'snippet:\s*([^\r\n]+)') {
+        $snippet = $matches[1].Trim('"').Trim("'").Trim()
     }
 
     if (-not $board) { continue }
@@ -114,9 +119,11 @@ foreach ($block in $blocks) {
     $uniqueBuildDir = if ($shield) { "build/${safeShieldName}_${safeBoardName}" } else { "build/$safeBoardName" }
     $shieldArg = if ($shield) { "-DSHIELD='$shield'" } else { "" }
 
+    $snippetArg = if ($snippet) { "-S '$snippet'" } else { "" }
+
     # Script block modifications: We redirect 2>&1 (error streams) into variables inside the job
     # and return a structured object carrying success/fail state and the raw compilation log log.
-    $sb = "Set-Location '$ZMK_DIR'; `$log = west build -d '$uniqueBuildDir' -p always -b '$board' -- $shieldArg -DZMK_CONFIG='$CONFIG_DIR' -DSHIELD_DIRS='$CONFIG_DIR' -DZMK_EXTRA_MODULES='$ALL_MODULES' 2>&1; if (`$LASTEXITCODE -eq 0) { Copy-Item '$uniqueBuildDir/zephyr/zmk.uf2' '$OUTPUT_DIR\$fileName' -Force; return [PSCustomObject]@{ Status='SUCCESS'; Display='$displayName'; File='$fileName'; Log='' } } else { return [PSCustomObject]@{ Status='FAILED'; Display='$displayName'; File='$fileName'; Log=(`$log | Out-String) } }"
+    $sb = "Set-Location '$ZMK_DIR'; `$log = west build -d '$uniqueBuildDir' -p always -b '$board' $snippetArg -- $shieldArg -DZMK_CONFIG='$CONFIG_DIR' -DSHIELD_DIRS='$CONFIG_DIR' -DZMK_EXTRA_MODULES='$ALL_MODULES' 2>&1; if (`$LASTEXITCODE -eq 0) { Copy-Item '$uniqueBuildDir/zephyr/zmk.uf2' '$OUTPUT_DIR\$fileName' -Force; return [PSCustomObject]@{ Status='SUCCESS'; Display='$displayName'; File='$fileName'; Log='' } } else { return [PSCustomObject]@{ Status='FAILED'; Display='$displayName'; File='$fileName'; Log=(`$log | Out-String) } }"
     $scriptBlock = [scriptblock]::Create($sb)
 
     $jobs += Start-Job -ScriptBlock $scriptBlock
