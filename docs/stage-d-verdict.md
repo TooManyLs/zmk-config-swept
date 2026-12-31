@@ -52,9 +52,9 @@ lifts, timing and gesture behavior are still missing.
 | Split and typing under load | **PASS, operator-tested.** Raw counts and latency measurements were not supplied. |
 | Recovery and power | **PASS, operator-tested.** Normal operation resumed after power loss and reboots. Idle current, cancellation timing and time to first report were not measured in the supplied results. |
 
-**Stage E is in progress.** The manifest pins the v2 ZMK revision, the
-driver with the TPS43 split-factor setting, and the screen module revision.
-The clean build is tracked separately from the Stage D bench evidence.
+**Stage E is in progress.** The development manifest follows the ZMK,
+touchpad driver and screen module branches. Record the resolved commits
+in a frozen manifest alongside the clean build artifacts.
 
 ## Working images and rollback
 

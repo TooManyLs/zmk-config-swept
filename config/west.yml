@@ -5,13 +5,13 @@ manifest:
   projects:
     - name: zmk
       remote: TooManyLs
-      revision: 6c013bd4de120789ad4274031dc74862ef4163c8
+      revision: exp/ptp-touchpad
       import: app/west.yml
     - name: zmk-driver-iqs5xx-ptp
       remote: TooManyLs
-      revision: 673ed97448473f31efa804159382adcadc1d0307
+      revision: exp/ptp-touchpad
     - name: zmk-dongle-screen
       remote: TooManyLs
-      revision: 783dd88c0f223f2257b0917dcf3ee49bc92b0cd8
+      revision: upgrade-4.1
   self:
     path: config
