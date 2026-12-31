@@ -52,9 +52,10 @@ lifts, timing and gesture behavior are still missing.
 | Split and typing under load | **PASS, operator-tested.** Raw counts and latency measurements were not supplied. |
 | Recovery and power | **PASS, operator-tested.** Normal operation resumed after power loss and reboots. Idle current, cancellation timing and time to first report were not measured in the supplied results. |
 
-**Stage E is in progress.** The development manifest follows the ZMK,
-touchpad driver and screen module branches. Record the resolved commits
-in a frozen manifest alongside the clean build artifacts.
+**Stage E local build verification passed.** The development manifest
+follows the ZMK, touchpad driver and screen module branches. The separate
+workspace built all five matrix rows and the TPS65 right and dongle pair.
+The frozen manifest, logs and UF2 hashes are in the Stage E artifacts.
 
 ## Working images and rollback
 

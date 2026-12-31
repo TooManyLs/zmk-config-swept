@@ -2,7 +2,7 @@
 
 **Revision 5 · Integration and acceptance plan**
 
-**31 December 2026 · Stage E in progress for TPS43.** The operator accepted the close-contact behavior with split factor 8 and waived the remaining tracking retest. TPS65 hardware testing is deferred until the module arrives. The BLE packet layout in §§5 and 7 is the original proposal. The tested v2 build carries two contacts per notification. See the [TPS43 bench verdict](stage-d-verdict.md).
+**31 December 2026 · Stage E local build verification passed.** The operator accepted the TPS43 close-contact behavior with split factor 8 and waived the remaining tracking retest. TPS65 hardware testing is deferred until the module arrives. The BLE packet layout in §§5 and 7 is the original proposal. The tested v2 build carries two contacts per notification. See the [TPS43 bench verdict](stage-d-verdict.md).
 
 Read this together with [the IQS5xx driver plan](iqs5xx-ptp-driver-plan.md). The design targets a TPS43 or TPS65 on the right half, a second keyboard half, and one XIAO BLE central. Both USB and Bluetooth host paths remain deliverables. USB is the first diagnostic path. Both use BLE between the right half and dongle. Windows provides gesture recognition. Preserve keyboard, consumer, indicators, existing mouse functions and endpoint switching. No pad-generated mouse events, host driver, firmware gestures or changes inside the excluded modules.
 
