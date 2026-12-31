@@ -5,20 +5,20 @@ if SHIELD_SWEPT_DONGLE
 
 config ZMK_KEYBOARD_NAME
 	default "Swept tmls"
-	
-config ZMK_SPLIT_BLE_ROLE_CENTRAL
+
+config ZMK_SPLIT_ROLE_CENTRAL
 	default y
 
 endif
 
-if SHIELD_SWEPT_LEFT || SHIELD_SWEPT_RIGHT || SHIELD_SWEPT_DONGLE 
+if SHIELD_SWEPT_LEFT || SHIELD_SWEPT_RIGHT || SHIELD_SWEPT_DONGLE
 
 config ZMK_SPLIT
 	default y
 
 config I2C
-	default y
-      
+	default y if SHIELD_SWEPT_RIGHT || SHIELD_SWEPT_DONGLE
+
 config ZMK_POINTING
 	default y
 

@@ -26,7 +26,6 @@
     status = "okay";
     clock-frequency = <400000>;
     tps43: iqs5xx@74 {
-        status = "okay";
         compatible = "azoteq,iqs5xx";
         reg = <0x74>;
 
@@ -36,7 +35,6 @@
         product-number = <SWEPT_PTP_PRODUCT>;
         output-x-max = <SWEPT_PTP_X_MAX>;
         output-y-max = <SWEPT_PTP_Y_MAX>;
-        max-multitouches = <5>;
 #if SWEPT_PTP_PROFILE == 1
         finger-split-factor = <8>;
 #endif

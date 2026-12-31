@@ -26,7 +26,6 @@ include:
     shield: swept_left
   - board: nice_nano//zmk
     shield: swept_right
-    snippet: zmk-usb-logging
   - board: nice_nano//zmk
     shield: settings_reset
   - board: xiao_ble//zmk
