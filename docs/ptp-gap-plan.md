@@ -1,10 +1,12 @@
 # Swept Windows Precision Touchpad | ZMK integration and acceptance
 
-**Revision 5 · Start here · Design ready for implementation and bench testing**
+**Revision 5 · Integration and acceptance plan**
+
+**31 December 2026 · Stage D in progress.** See the [TPS43 bench verdict](stage-d-verdict.md) for the working USB and BLE v2 images, startup lag and outstanding §8 checks. The BLE packet layout in §§5 and 7 is the original proposal. The tested v2 build carries two contacts per notification.
 
 Read this together with [the IQS5xx driver plan](iqs5xx-ptp-driver-plan.md). The design targets a TPS43 or TPS65 on the right half, a second keyboard half, and one XIAO BLE central. Both USB and Bluetooth host paths remain deliverables. USB is the first diagnostic path. Both use BLE between the right half and dongle. Windows provides gesture recognition. Preserve keyboard, consumer, indicators, existing mouse functions and endpoint switching. No pad-generated mouse events, host driver, firmware gestures or changes inside the excluded modules.
 
-**What is known** — the current code has no PTP path. The current controller settings alone do not open a large enough split ATT session. A complete five-contact USB report and a smaller Bluetooth descriptor can be specified and checked offline. **What remains experimental** — sensor defaults, mounted geometry, radio performance, native Windows recognition on this hardware, especially hybrid Bluetooth frames, and palm behavior. Prior demonstrations on another stack do not pass these tests.
+**Original baseline** — The starting code had no PTP path. Its controller settings alone did not open a large enough split ATT session. Sensor defaults, mounted geometry, radio performance, native Windows recognition, hybrid Bluetooth frames and palm behavior all required testing on this hardware.
 
 ## 1. Build order and stop conditions
 
