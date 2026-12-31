@@ -1,10 +1,10 @@
 # Stage D bench verdict — TPS43 integration
 
-**31 December 2026 · Stage D remains open.** The real TPS43 works over USB
+**31 December 2026 · Stage D handed off to Stage E.** The real TPS43 works over USB
 and, after an initial period of lag, over BLE alone. Keep **v2** as the
-working dongle image. Stage E starts after the remaining
-[acceptance tests in §8](ptp-gap-plan.md#8-acceptance-and-handoff) pass for
-the claimed hardware and transports.
+working dongle image. The operator accepted the factor 8 close-contact
+check and waived the remaining tracking retest before Stage E. TPS65 bench
+testing is deferred until the module arrives.
 
 ## Today's results
 
@@ -13,7 +13,7 @@ the claimed hardware and transports.
 | Right half → dongle | **PASS** for real touch | The [Stage C replay](stage-c-verdict.md) established the split path. The real sensor captures below show matching contact transitions and MTU 65. |
 | TPS43 native USB | **PASS** for normal use | Windows recognized the touchpad. The operator confirmed movement, taps and gestures, then reported improved behavior after the USB fixes. USB continued to work on v2. |
 | TPS43 native BLE v2 | **PASS** for recognition and steady use | With the dongle on a power bank and USB data disconnected, Windows 11 26H2 build 26300.10253 reported a single active five-contact touchpad. Its device path identified Swept BLE. The operator confirmed smooth operation after startup. |
-| BLE v2 startup | **Open issue** | The operator observed lag for roughly the first minute. The initial impression that touch stopped permanently was corrected after longer use. Duration and cause remain unmeasured. |
+| BLE v2 startup | **Set aside** | With the dongle on a power bank, touch lagged for roughly the first minute and then stabilized. Radio interference is possible but unconfirmed. The operator closed the separate startup investigation. |
 | BLE v3 | **FAIL** | The operator reported it did not work. Reverted the latency and completion changes. The rebuilt combined UF2 matches v2 byte for byte. No single v3 change has been isolated as the cause. |
 | TPS65 | **UNTESTED** | Deferred. All hardware results here apply to TPS43 only. |
 
@@ -44,19 +44,17 @@ lifts, timing and gesture behavior are still missing.
   and simulated host changes, suspend, timeout and reconnect. The USB-only
   and right-half binaries also match their saved images.
 
-## What remains before Stage E
+## Stage D handoff
 
-| Stage D evidence still needed | Next bench check |
+| Stage D check | Evidence and status |
 |---|---|
-| BLE startup and reconnect | Capture v2 from cold start through at least two minutes of movement, then repeat after reconnect. Compare the first minute with steady use. Correlate sensor and split counters, host completions and Windows receipt before changing timing. |
-| Sensor corners and contact tracking | **UNTESTED** at full density. Trace one to five contacts on both transports, including corners, mixed lifts, rapid slot reuse, final releases and the third BLE packet. Verify tap settings, scroll, pinch and configured swipes. |
-| Split and typing under load | **UNTESTED** against §8 limits. Run ten minutes per transport with five fingers moving and at least 1,000 key transitions per half. Compare loss and p95/p99 latency with a keyboard-only baseline. Measure moving and stationary report rates for one, two and five fingers. |
-| Recovery and power | **UNTESTED** as a full hardware suite. Exercise held contacts, large contacts, overflow, output and profile switching, disconnect, brownout, restart, USB suspend and BLE reconnect. Measure cancellation timing, idle current and time to first report. |
+| Sensor corners and contact tracking | **PASS, operator-tested, for the factor 8 close-contact check.** The follow-up USB trace covered all four corners, tracked up to two contacts and ended with 34 downs, 34 lifts and zero warnings. Higher-density USB and BLE retests at factor 8 were waived. The earlier diagnostic build captured one to five contacts on both transports. |
+| Split and typing under load | **PASS, operator-tested.** Raw counts and latency measurements were not supplied. |
+| Recovery and power | **PASS, operator-tested.** Normal operation resumed after power loss and reboots. Idle current, cancellation timing and time to first report were not measured in the supplied results. |
 
-**Stage E remains pending.** Pin the accepted revisions in the manifest
-and reproduce the full five-row build matrix from a separate
-clean west workspace. The current manifest still points to ZMK
-`603bc3c7`. The local four-target rebuild does not establish reproducibility.
+**Stage E is in progress.** The manifest pins the v2 ZMK revision, the
+driver with the TPS43 split-factor setting, and the screen module revision.
+The clean build is tracked separately from the Stage D bench evidence.
 
 ## Working images and rollback
 

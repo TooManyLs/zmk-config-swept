@@ -37,6 +37,9 @@
         output-x-max = <SWEPT_PTP_X_MAX>;
         output-y-max = <SWEPT_PTP_Y_MAX>;
         max-multitouches = <5>;
+#if SWEPT_PTP_PROFILE == 1
+        finger-split-factor = <8>;
+#endif
         xy-dynamic-bottom-beta = <25>;
         stationary-threshold = <5>;
         switch-xy;

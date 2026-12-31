@@ -2,7 +2,7 @@
 
 **Revision 5 · Integration and acceptance plan**
 
-**31 December 2026 · Stage D in progress.** See the [TPS43 bench verdict](stage-d-verdict.md) for the working USB and BLE v2 images, startup lag and outstanding §8 checks. The BLE packet layout in §§5 and 7 is the original proposal. The tested v2 build carries two contacts per notification.
+**31 December 2026 · Stage E in progress for TPS43.** The operator accepted the close-contact behavior with split factor 8 and waived the remaining tracking retest. TPS65 hardware testing is deferred until the module arrives. The BLE packet layout in §§5 and 7 is the original proposal. The tested v2 build carries two contacts per notification. See the [TPS43 bench verdict](stage-d-verdict.md).
 
 Read this together with [the IQS5xx driver plan](iqs5xx-ptp-driver-plan.md). The design targets a TPS43 or TPS65 on the right half, a second keyboard half, and one XIAO BLE central. Both USB and Bluetooth host paths remain deliverables. USB is the first diagnostic path. Both use BLE between the right half and dongle. Windows provides gesture recognition. Preserve keyboard, consumer, indicators, existing mouse functions and endpoint switching. No pad-generated mouse events, host driver, firmware gestures or changes inside the excluded modules.
 
@@ -241,7 +241,11 @@ For each line, report PASS, FAIL, BLOCKED or UNTESTED with artifact path and rea
 
 | Module | Sensor and corners | Split and typing | USB native | BLE native | Recovery and power |
 |---|---|---|---|---|---|
-| TPS43 | UNTESTED | UNTESTED | UNTESTED | UNTESTED | UNTESTED |
-| TPS65 | UNTESTED | UNTESTED | UNTESTED | UNTESTED | UNTESTED |
+| TPS43 | PASS in earlier USB and BLE traces and operator factor 8 check. Full factor 8 retest waived | PASS, operator-tested | PASS for normal use | PASS for recognition and steady use on v2 | PASS, operator-tested after power loss and reboots |
+| TPS65 | UNTESTED, module pending | UNTESTED | UNTESTED | UNTESTED | UNTESTED |
+
+The [Stage D verdict](stage-d-verdict.md) records the scope of the operator
+checks and the waived tracking retest. Record TPS65 hardware results when
+the module arrives.
 
 Hand off exact revisions, build commands, matched image hashes, settings/profile values, host builds, traces, metrics and open defects. Keep prior matched images and their manifest. Roll back the changed right and dongle together, restoring compatible prior firmware on the left if the split protocol changed. Document any necessary host rediscovery separately. Never silently wipe stored settings to make a reconnect test pass.
