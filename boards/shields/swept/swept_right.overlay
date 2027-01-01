@@ -37,6 +37,7 @@
         output-y-max = <SWEPT_PTP_Y_MAX>;
 #if SWEPT_PTP_PROFILE == 1
         finger-split-factor = <8>;
+        report-rate-active-ms = <7>;
 #endif
         xy-dynamic-bottom-beta = <25>;
         stationary-threshold = <5>;
